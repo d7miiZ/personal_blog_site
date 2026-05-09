@@ -1,0 +1,65 @@
+---
+title: "I built a touch sensor!! (not really)"
+description: "Building a simple touch sensor to learn how a transistor works."
+date: 2026-05-09
+tags: ["electronics", "diy", "transistor"]
+---
+import Figure from '../../components/Figure.astro';
+import Video from '../../components/Video.astro';
+import Callout from '../../components/Callout.astro';
+import Schematic from '../../assets/images/posts/touch_sensor_schematic.png';
+import Transistor from '../../assets/images/posts/bc547_transistor.png';
+import Demo from '../../assets/videos/touch_sensor_demo.mov';
+
+## Introduction
+
+One of the fundamental building blocks in a computer is the transistor, and I wanted to learn how it works, so I ordered one and decided to build something simple with it.
+
+## Transistor
+
+A transistor can act like an electrical switch: a small current (or voltage) lets a much larger current flow in a path. The one I ordered is a BC547 which is NPN, there are PNP transistor but tbh I am not sure what is the difference yet.
+
+The BC547 has three pins:
+
+- Collector
+- Base
+- Emitter
+
+The collector isn't connected to the emitter until the base receive a small voltage amount (I think 0.6V-0.7V), once the base gets that amount the collector connects to the emitter, so in a sense a small voltage (in base) gave a higher voltage (collect => emitter)
+
+<Figure
+  src={Transistor}
+  alt="BC547 NPN transistor"
+  caption="Figure 1: BC547 transistor"
+/>
+
+<Callout variant="tip" title="CPU transistors">
+CPU transistors are not the same as the part I used here, modern CPUs use [MOSFETs](https://en.wikipedia.org/wiki/MOSFET). The idea is still “a switch” but the physics and how you drive them are different.
+</Callout>
+
+## Touch sensor schematic
+
+The circuit is simple: when you touch both metal pads, a tiny current can flow through your skin (yes human conduct electrical current). That is enough to inject a little base current and turn the transistor on, so more current flows through the LED and it lights up.
+
+<Figure
+  src={Schematic}
+  alt=""
+  caption="Figure 2: Touch sensor circuit schematic"
+/>
+
+### Components list
+
+- 9 V battery
+- 9 V battery clip
+- Breadboard
+- Jumper wires
+- D1: light-emitting diode (LED)
+- R1: resistor 470 Ω
+- Q1: NPN transistor (BC546 / BC547 / BC548 or similar)
+
+## Demo
+
+<Video
+  src={Demo}
+  caption="Simple touch sensor demo."
+/>
