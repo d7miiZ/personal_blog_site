@@ -1,0 +1,246 @@
+---
+title: "Running Linux Kernel With Minimal FS In BeagleBone Black - Part 3"
+description: "Part 3: build Linux kernel for BBB, copy boot artifacts to SD, and boot with clean bootargs."
+date: 2026-16-22
+tags: ["embedded-linux", "beaglebone", "linux-kernel"]
+---
+import Figure from '../../components/Figure.astro';
+import Video from '../../components/Video.astro';
+import Callout from '../../components/Callout.astro';
+import Collapsible from '../../components/Collapsible.astro';
+import SeriesRoadmap from '../../components/SeriesRoadmap.astro';
+import BootingKernelVid from '../../assets/videos/booting-bbb-kernel.mp4';
+import { link } from '../../utils/url';
+
+<SeriesRoadmap
+  part={3}
+  total={4}
+  steps={[
+    { label: 'Cross-compilation toolchain', status: 'completed' },
+    { label: 'Booting the BBB and working with a bootloader', status: 'completed' },
+    { label: 'Linux kernel build and boot parameters (this post)', status: 'current' },
+    { label: 'Minimal root filesystem', status: 'upcoming' },
+  ]}
+/>
+
+## Introduction
+
+In <a href={link('/writing/running_linux_kernel_with_minimal_fs_in_bbb_part2')}>Part 2</a> we prepared the SD card and built U-Boot for the BeagleBone Black (BBB). This part is about fetching the Linux kernel source, configuring and cross-compiling it for the BBB, copying the boot artifacts onto the card, and teaching U-Boot how to start the kernel.
+
+## Why do we need a kernel?
+
+Why not just use U-Boot to run the board and start working on it? the reason is U-Boot is very simple and it's goal it just to initialize basic hardware and load the next stage (kernel in this case), it doesn't support complex stuff like scheduler/multi process/network stack/different HW drivers/etc, for these stuff we need a kernel.
+
+A kernel is a piece of software that manages different user space process and how they access HW (RAM/NIC/etc), and one of the most known open source kernel is Linux which we will be using.
+
+## Get Linux kernel source
+
+Day-to-day development happens in Linus Torvalds’s mainline tree:
+
+```bash
+git clone https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux
+cd linux
+```
+
+The Linux kernel repository from Linus Torvalds contains all the main releases of Linux, but not the stable versions, they are maintained by a separate team and hosted in a separate repository.
+
+So we will add it as another remote to be able to use the stable releases:
+
+```bash
+git remote add stable https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+git fetch stable
+```
+
+### Pick a stable version
+
+In <a href={link('/writing/running_linux_kernel_with_minimal_fs_in_bbb_part1')}>Part 1</a> we told crosstool-NG to use kernel headers near **6.6**. The kernel you build should be **the same major/minor or newer** than those headers (since Linux is backward compatible)
+
+Check what you have before switching branches:
+
+```bash
+make kernelversion
+```
+
+Check out the stable branch that matches your headers:
+
+```bash
+git checkout stable/linux-6.6.y
+```
+
+`stable/linux-6.6.y` always points at the latest **6.6.x** release on that branch.
+
+<Collapsible summary="Example git checkout output">
+
+```text
+Updating files: 100% (65880/65880), done.
+Note: switching to 'stable/linux-6.6.y'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+HEAD is now at 9760bf04666d Linux 6.6.135
+```
+
+</Collapsible>
+
+Confirm the version:
+
+```bash
+make kernelversion
+# 6.6.135
+```
+
+## Configure kernel for BBB
+
+Export the cross-compile variables (same prefix as Parts 1 and 2):
+
+```bash
+export ARCH=arm
+export CROSS_COMPILE=arm-linux-
+```
+
+Similar to how we did in previous parts we will need to use a default config that works with BBB, to see the different configs run this command:
+
+```bash
+make help
+```
+
+You will get long output but you will find this:
+
+```bash
+omap2plus_defconfig         - Build for omap2plus
+orion5x_defconfig           - Build for orion5x
+pxa168_defconfig            - Build for pxa168
+pxa3xx_defconfig            - Build for pxa3xx
+```
+
+The BBB’s AM335x SoC is covered by the OMAP2+ ARM configs, so:
+
+```bash
+make omap2plus_defconfig
+```
+
+### `menuconfig` changes
+
+Optional tweaks before the long build:
+
+```bash
+make menuconfig
+```
+
+- **General architecture-dependent options → GCC plugins** disable. Otherwise the build tries to compile GCC plugin support and pulls in extra host dependencies we do not need here.
+
+## Build kernel artifacts
+
+```bash
+make -j"$(nproc)"
+```
+
+<Collapsible summary="Example build output (truncated)">
+
+```text
+  OBJCOPY arch/arm/boot/zImage
+  Kernel: arch/arm/boot/zImage is ready
+  ...
+  DTC     arch/arm/boot/dts/ti/omap/am335x-boneblack.dtb
+```
+
+The full `make` log also compiles many other device trees; you can ignore those unless you are targeting a different board.
+
+</Collapsible>
+
+You should end up with:
+
+- `arch/arm/boot/zImage`. compressed kernel image U-Boot loads
+- `arch/arm/boot/dts/ti/omap/am335x-boneblack.dtb`. device tree blob (DTB) for the BBB
+
+We talked about device trees briefly in Part 2. For now it is enough to know the kernel needs this file to learn which pins and devices exist on the board.
+
+## Copy files to the SD card boot partition
+
+Copy both files onto the **same FAT partition** that already holds `MLO` and `u-boot.img`:
+
+```bash
+cp arch/arm/boot/zImage /Volumes/BOOT/
+cp arch/arm/boot/dts/ti/omap/am335x-boneblack.dtb /Volumes/BOOT/
+```
+
+## Boot the kernel from U-Boot
+
+Connect over serial (same setup as Part 2) and interrupt the autoboot countdown if needed.
+
+### `bootcmd`
+
+To load the kernel and DTB from the SD card on every boot, set a few helper variables and build `bootcmd`:
+
+```bash
+setenv mmcdev 0
+setenv mmcpart 1
+setenv bootfile zImage
+setenv fdtfile am335x-boneblack.dtb
+setenv loadaddr 0x82000000
+setenv fdtaddr 0x88000000
+setenv bootcmd 'mmc dev ${mmcdev}; mmc rescan; fatload mmc ${mmcdev}:${mmcpart} ${loadaddr} ${bootfile}; fatload mmc ${mmcdev}:${mmcpart} ${fdtaddr} ${fdtfile}; bootz ${loadaddr} - ${fdtaddr}'
+saveenv
+```
+
+What this does:
+
+1. Select MMC device `0` and rescan the card.
+2. Load `zImage` from partition 1 into `loadaddr` (`0x82000000`).
+3. Load the DTB into `fdtaddr` (`0x88000000`).
+4. Run `bootz` with no initramfs (`-` in the middle).
+
+After `saveenv`, U-Boot writes `uboot.env` on the FAT partition. You can confirm the files and the saved command:
+
+```bash
+=> mmc dev 0
+=> mmc rescan
+=> fatls mmc 0:1
+```
+
+```text
+   131072   uboot.env
+    88352   MLO
+  1669136   u-boot.img
+  5427280   zImage
+    70112   am335x-boneblack.dtb
+```
+
+```bash
+=> printenv bootcmd
+bootcmd=mmc dev ${mmcdev}; mmc rescan; fatload mmc ${mmcdev}:${mmcpart} ${loadaddr} ${bootfile}; fatload mmc ${mmcdev}:${mmcpart} ${fdtaddr} ${fdtfile}; bootz ${loadaddr} - ${fdtaddr}
+```
+
+### `bootargs`
+
+`bootargs` is the kernel command line. U-Boot passes it to Linux so the kernel knows which console to use and where to find the root filesystem:
+
+```bash
+setenv bootargs 'console=ttyO0,115200n8 root=/dev/mmcblk0p2 rw rootwait'
+saveenv
+```
+
+- `console=ttyO0,115200n8`: kernel logs on the same UART you already use for U-Boot.
+- `root=/dev/mmcblk0p2 rw rootwait`: mount the second SD partition as root, read/write, and wait for the device to appear.
+
+
+## Boot test over serial
+
+Reboot the board and watch serial:
+
+<Video
+  src={BootingKernelVid}
+  caption="Serial capture: power-on with SD boot through U-Boot and into the Linux kernel (build date should match your tree)."
+/>
+
+Yay it worked, Linux kernel booted and everything looks fine.
+
+<Callout variant="tip" title="No rootfs yet is expected here">
+  The boot will eventually hang trying to mount `/dev/mmcblk0p2`, we never created that partition or a rootfs.
+</Callout>
+
+## Next
+
+Part **4**: build a minimal root filesystem, add `/init`, and complete userspace boot on the BBB.
