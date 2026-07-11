@@ -1,0 +1,305 @@
+---
+title: "Running Linux Kernel With Minimal FS In BeagleBone Black - Part 4"
+description: "Part 4: build a minimal root filesystem and boot Linux on the BeagleBone Black."
+date: 2026-07-11
+tags: ["embedded-linux", "beaglebone", "linux-kernel", "rootfs"]
+---
+import Video from '../../components/Video.astro';
+import Callout from '../../components/Callout.astro';
+import SeriesRoadmap from '../../components/SeriesRoadmap.astro';
+import BootingRootfsVid from '../../assets/videos/booting-with-rootfs.mp4';
+import HelloWorldBBB from '../../assets/videos/hello-world-bbb.mp4';
+import { link } from '../../utils/url';
+
+<SeriesRoadmap
+  part={4}
+  total={4}
+  steps={[
+    { label: 'Cross-compilation toolchain', status: 'completed' },
+    { label: 'Booting the BBB and working with a bootloader', status: 'completed' },
+    { label: 'Linux kernel build and boot parameters', status: 'completed' },
+    { label: 'Minimal root filesystem (this post)', status: 'current' },
+  ]}
+/>
+
+## Introduction
+
+In <a href={link('/writing/running_linux_kernel_with_minimal_fs_in_bbb_part3')}>Part 3</a> we built the Linux kernel for the BeagleBone Black (BBB), copied the boot artifacts to the SD card, and got the kernel to start. This part is about building a minimal root filesystem so the kernel has something to run after it boots.
+
+## What is a rootfs?
+
+A root filesystem (rootfs) is the filesystem that contains everything that the operating system needs to start userspace (init/tools/libs).
+
+After Linux kernel finishes bring-up it tries to mount rootfs that is specified by `root=` in `bootargs`,  check <a href={link('/writing/running_linux_kernel_with_minimal_fs_in_bbb_part3')}>Part 3</a> to see it.
+
+Once the Linux kernel mounts rootfs it looks for the `init` program which becomes PID 1 (firs userspace process), its job is to bring the rest of the operating system up (network/gui/logging/etc), we will be playing with it a bit to see what it can do.
+
+### How to create rootfs
+
+There are a couple of common ways people build a rootfs, the ones you hear about most are [BusyBox](https://busybox.net/), [Buildroot](https://buildroot.org/), and the [Yocto Project](https://www.yoctoproject.org/).
+
+#### BusyBox
+
+[BusyBox](https://busybox.net/) is one binary that implements a bunch of common Unix commands (`sh`, `ls`, `mount`, `init`, and so on), it does **not** build a full rootfs for you. You cross-compile it, install it into some directory, then you still have to add the rest yourself (`/etc`, mount points, maybe some libraries).
+
+This is the most manual path, but it is also the easiest to understand, you can see every file that ends up on the SD card. That is what we will do in this post.
+
+#### Buildroot
+
+[Buildroot](https://buildroot.org/) is an automated build system. You pick packages in `menuconfig` (same idea as crosstool-NG / kernel), run `make`, and it builds a rootfs for you.
+
+Good when you want a small embedded system without assembling `/` by hand.
+
+#### Yocto Project
+
+The [Yocto Project](https://www.yoctoproject.org/) (OpenEmbedded) is a full custom Linux distribution builder, you work with layers, recipes, and image definitions, you get a lot of control with it (close to how Docker works I guess?).
+
+Good when you are building a real product image.
+
+#### Comparison
+
+| | [BusyBox](https://busybox.net/) | [Buildroot](https://buildroot.org/) | [Yocto Project](https://www.yoctoproject.org/) |
+| --- | --- | --- | --- |
+| **What it is** | Userspace utilities in one binary | Rootfs / system image builder | Full custom distro |
+| **Builds the rootfs for you?** | No, you stage the tree yourself | Yes | Yes |
+| **Learning curve** | Low | Medium | High |
+| **Build time** | Fast | Moderate | Long |
+| **Customization** | You control every path | `menuconfig` + package selection | Layers, recipes, machines, images |
+| **Best for** | Learning, minimal bring-up | Small–medium embedded projects | Larger products |
+
+## Building rootfs with BusyBox
+
+### Get BusyBox and configure it
+
+Same cross-compile prefix as Parts 1–3:
+
+```bash
+export CROSS_COMPILE=arm-linux-
+```
+
+```bash
+git clone git://busybox.net/busybox.git
+cd busybox
+```
+
+Configure it:
+
+```bash
+make defconfig
+make menuconfig 
+```
+
+- **Settings → Build static binary (no shared libs) → Y**. This simplifies the installation process (i.e. avoid copying additional libs to make it work).
+- **Settings → Cross compiler prefix → `arm-linux-`**. This is the alias that we used in Part 1.
+
+Optional:
+
+- Under Applets you can enable applets you care about, at minimum: `sh`, `mount`, `umount`, `ls`, `cat`, `echo`, `mkdir`, `mknod`, `sleep`, `init`, `getty`, `login`.
+
+### Build and install BusyBox
+
+```bash
+make -j"$(nproc)"
+```
+
+Once done check BusyBox binary, it should be statically linked:
+
+```bash
+file busybox
+busybox: ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked, stripped
+```
+
+Now install the rootfs:
+
+```bash
+export ROOTFS=/<your-path>/rootfs
+rm -rf "$ROOTFS"
+mkdir -p "$ROOTFS"
+make CONFIG_PREFIX="$ROOTFS" install
+```
+
+You should be able to see this under rootfs dir:
+
+```bash
+dev@b7cc910aeffd:/workspace/rootfs$ ls
+bin  linuxrc  sbin  usr
+```
+
+One cool thing about BusyBox is that it's truly one binary that does everything, if you do `ls -alht` under `bin` you will see that all binaries are soft linked to BusyBox binary:
+
+```bash
+dev@b7cc910aeffd:/workspace/rootfs$ ls -alht bin/
+total 1.3M
+drwxr-xr-x 5 dev dev 4.0K Jul 11 11:30 ..
+drwxr-xr-x 2 dev dev 4.0K Jul 11 11:30 .
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 zcat -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 watch -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 vmstat -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 vi -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 usleep -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 uname -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 umount -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 true -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 touch -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 tar -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 sync -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 su -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 stty -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 stat -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 sleep -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 sh -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 setserial -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 setpriv -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 setarch -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 sed -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 scriptreplay -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 run-parts -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 rpm -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 rmdir -> busybox
+lrwxrwxrwx 1 dev dev    7 Jul 11 11:30 rm -> busybox
+```
+
+### Lay out a minimal rootfs
+
+`make install` only gave us BusyBox and its symlinks, the kernel still needs a few more things before userspace works: empty dirs to mount on, and config that tells init what to start.
+
+```bash
+cd "$ROOTFS"
+
+# Mount points and basic dirs
+mkdir -p proc sys dev tmp root run etc
+
+# BusyBox init config — format is documented in BusyBox's examples/inittab
+cat > etc/inittab <<'EOF'
+::sysinit:/etc/init.d/rcS
+::respawn:/sbin/getty -L ttyS0 115200 vt100
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/umount -a -r
+EOF
+
+mkdir -p etc/init.d
+cat > etc/init.d/rcS <<'EOF'
+#!/bin/sh
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+[ -e /dev/console ] || mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts 2>/dev/null
+hostname bbb
+EOF
+chmod +x etc/init.d/rcS
+
+# Passwordless root so getty/login can find a user
+echo 'root::0:0:root:/root:/bin/sh' > etc/passwd
+echo 'root:x:0:' > etc/group
+```
+
+#### What is `inittab`?
+
+`/etc/inittab` is the config file for BusyBox's `init` program. Each line is:
+
+```text
+<id>:<runlevels>:<action>:<process>
+```
+
+BusyBox ignores runlevels, the important field is **action**. In ours:
+
+- **`sysinit`** — run first and wait until it finishes (our early setup script).
+- **`respawn`** — start getty on the serial console, if it exits, start it again.
+- **`ctrlaltdel` / `shutdown`** — reboot and unmount cleanup.
+
+You can find the full format and more examples at [examples/inittab](https://github.com/mirror/busybox/blob/master/examples/inittab).
+
+#### What is `rcS`?
+
+By convention SysV-style systems put early boot steps in `/etc/init.d/rcS`, and BusyBox's default `inittab` already points there also. Our script mounts `proc` / `sys` / `dev` and sets a hostname, without those mounts, a lot of things look broken even if BusyBox itself is fine.
+
+## Copying rootfs to SD card
+
+macOS `diskutil` does **not** support an ext4 filesystem type, we only use it to create two partitions, the second one gets overwritten with an ext4 rootfs image.
+
+Backup anything you still need from the card, then repartition from scratch (replace `disk4` with your disk from `diskutil list`):
+
+```bash
+diskutil unmountDisk /dev/disk4
+sudo dd if=/dev/zero of=/dev/rdisk4 bs=1m count=16
+diskutil partitionDisk /dev/disk4 MBRFormat \
+  "MS-DOS FAT32" boot 64M \
+  "MS-DOS FAT32" rootfs R
+```
+
+That gives you:
+
+- **Partition 1** (`boot`) — FAT32 for `MLO`, `u-boot.img`, `zImage`, DTB (same as Parts 2–3)
+- **Partition 2** (`rootfs`) — placeholder FAT volume, we will replace its contents with ext4
+
+Mark partition 1 bootable with `fdisk` the same way as in Part 2 (`flag 1`, `write`).
+
+Copy boot files back onto the first partition:
+
+```bash
+cp MLO u-boot.img zImage am335x-boneblack.dtb uboot.env /Volumes/boot/
+```
+
+### Build an ext4 image and write it to partition 2
+
+Do this in Docker / Linux (where `mkfs.ext4` work):
+
+```bash
+cd /workspace
+ROOTFS=/workspace/rootfs
+IMG=/workspace/rootfs.img
+SIZE_MB=512   # must be ≤ partition 2 size
+
+truncate -s "${SIZE_MB}M" "$IMG"
+mkfs.ext4 -F -L rootfs -d "$ROOTFS" "$IMG"
+e2fsck -fn "$IMG"
+```
+
+- `truncate` — create a `${SIZE_MB}` MiB image file.
+- `mkfs.ext4 -d` — format as ext4 and populate from `$ROOTFS`.
+- `e2fsck -fn` — read-only check that the filesystem looks consistent.
+
+Peek at the contents:
+
+```bash
+debugfs -R 'ls -l /' "$IMG"
+# expect bin, sbin, etc, …
+```
+
+On the Mac, write that image onto partition 2:
+
+```bash
+diskutil unmountDisk /dev/disk4
+sudo dd if=rootfs.img of=/dev/rdisk4s2 bs=1m conv=sync
+sync
+diskutil mount /dev/disk4s1
+```
+
+## Boot test over serial
+
+Reboot the board (hold the boot switch for SD boot, same as Part 2) and watch serial. You should see the kernel mount `mmcblk0p2`, run `/sbin/init`, then BusyBox getty:
+
+```text
+bbb login:
+```
+
+Log in as `root`.
+
+<Video
+  src={BootingRootfsVid}
+  caption="Serial capture: SD boot through U-Boot, Linux, BusyBox init, and a login prompt on the rootfs."
+/>
+
+### Hello world test
+
+<Video
+  src={HelloWorldBBB}
+  caption="Serial capture: hello-world running on the BBB over the BusyBox shell."
+/>
+
+## Conclusion
+
+We went from an empty board to a working stack: cross toolchain (Part 1), U-Boot on SD (Part 2), Linux kernel (Part 3), and a minimal BusyBox rootfs with `init` (this part).
+
+There is a lot more you can add from here (network, packages, Buildroot/Yocto, real apps), but for a first bring-up this is enough: the kernel mounts our ext4 partition, PID 1 starts, and we get a shell on serial.

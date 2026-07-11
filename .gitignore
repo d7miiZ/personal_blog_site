@@ -24,3 +24,7 @@ pnpm-debug.log*
 .idea/
 
 .vscode/
+
+# local backups for source-quality videos
+original-videos/
+src/assets/videos/*.mov
