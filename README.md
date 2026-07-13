@@ -1,3 +1,3 @@
 # ash — personal blog
 
-Using AI.
+Using AI (the website not the content btw).
