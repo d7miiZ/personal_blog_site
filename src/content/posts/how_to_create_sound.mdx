@@ -1,0 +1,131 @@
+---
+title: "How to create sound"
+description: "Understanding how sound works by creating it electrically with a 555 timer and a piezo buzzer."
+date: 2026-09-05
+tags: ["electronics", "diy", "sound"]
+---
+import Figure from '../../components/Figure.astro';
+import Video from '../../components/Video.astro';
+import Callout from '../../components/Callout.astro';
+import Pitch from '../../assets/images/posts/low_and_high_pitch.png';
+import Buzzer from '../../assets/images/posts/passive_buzzer.png';
+import Timer555 from '../../assets/images/posts/555timer_inside.png';
+import Schematic from '../../assets/images/posts/buzzer_schematic.png';
+import Board from '../../assets/images/posts/buzzer_board.png';
+import Demo from '../../assets/videos/buzzer_demo.mp4';
+import { link } from '../../utils/url';
+
+## Introduction
+
+In my quest of learning electronics (mostly through [Ohmify](https://ohmify.com/)) I wanted to understand how basic things work, such as the <a href={link('/writing/building_a_touch_screen')}>touch sensor</a> I built before, and now sound. So here we are, trying to make sound using electronics.
+
+## How to make sound?
+
+To make sound electrically we first need to understand what sound is in real life and how it comes to be.
+
+### Sound
+
+**Sound is interruptions in the flow of air.**
+
+But how does this interruption happens? Usually an object *vibrates* and while it moves back and forth it pushes the air particles next to it and those particles bump into their neighbours, which bump into theirs and so on, and it keeps going until it runs out of energy (see [how we make sound](https://www.voicescienceworks.org/how-we-make-sound.html) for a good explanation of this using our own vocal cords as an example).
+
+The wave needs *something* to travel through, and in our case that something is air, but it can be a solid or a liquid too. No medium, no sound, which is why space is silent.
+
+### Pitch
+
+**Pitch is the amount of air interruptions that happens per second.**
+
+- A sound is **low pitch** when it interrupts air flow less frequently per second.
+- A sound is **high pitch** when it interrupts air flow more frequently per second.
+
+<Figure
+  src={Pitch}
+  alt="Two waveforms, a low pitch wave with few cycles and a high pitch wave with many cycles over the same length"
+  caption="Figure 1: Same amount of time, different number of cycles."
+/>
+
+This is where the term **frequency** comes from: the number of cycles per second, measured in Hertz (Hz). 
+
+Fun fact: humans hear roughly **20 Hz to 20 kHz**, so anything we build has to vibrate somewhere inside that range to be heard.
+
+## Creating sound
+
+I think we now have enough info to try and create sound, so we need a couple of things:
+
+- An object that vibrates and pushes the air.
+- A way to control the frequency of that vibration.
+
+### Passive piezo buzzer
+
+We will use a **passive piezo buzzer** to generate the vibration which in turn generates the sound.
+
+Inside the plastic casing there is a thin **piezo disc** when you apply a voltage across the disc it contracts/expands and bends the plate and if you keep changing that voltage the plate flexes back and forth which pushes the air and thus we get sound.
+
+<Figure
+  src={Buzzer}
+  alt="View of a piezo buzzer showing the external casing, the piezo disc and the PCB with two pins"
+  caption="Figure 2: What is inside a piezo buzzer."
+/>
+
+So a steady DC voltage is useless here: the disc bends once and just stays there. What we need is a signal that keeps *changing*, i.e. an oscillator.
+
+<Callout variant="tip" title="Passive vs active buzzer">
+An **active** buzzer has its own oscillator built in, you give it DC and it beeps at one fixed tone. A **passive** buzzer has no oscillator, you must drive it with your own signal, which is more work but it means *we* control the pitch. See [active buzzer vs passive buzzer](https://deepbluembedded.com/active-buzzer-vs-passive-buzzer/) for a deeper comparison.
+</Callout>
+
+### 555 timer
+
+The 555 timer is an integrated circuit (IC) that can do timing, pulse generation and oscillation, but we will only use it to generate an oscillating signal (this mode is called **astable**).
+
+<Figure
+  src={Timer555}
+  alt="Block diagram of the internals of a 555 timer showing the resistor divider, two comparators, the flip-flop and the discharge transistor"
+  caption="Figure 3: Inside the 555 timer."
+/>
+
+## Buzzer schematic
+
+The schematic looks a bit complicated, but the most important parts are the **potentiometer** and the **output** of the 555 timer.
+
+<Figure
+  src={Schematic}
+  alt="Schematic of a 555 timer in astable mode driving a passive buzzer, with R1, potentiometer RV1, capacitors C1 and C2 and a 9V battery"
+  caption="Figure 4: The buzzer circuit."
+/>
+
+A [**potentiometer**](https://en.wikipedia.org/wiki/Potentiometer) is an adjustable resistor which helps in adjusting the output frequency of the 555 timer.
+
+### Components list
+
+| Reference | Value |
+| --- | --- |
+| Battery | 9 V |
+| BZ1 | Passive piezo buzzer |
+| C1, C2 | 10 nF |
+| R1 | 1 kΩ |
+| RV1 | 100 kΩ potentiometer |
+| U1 | 555 timer |
+
+Plus a breadboard, a 9 V battery clip and jumper wires.
+
+### The build
+
+<Figure
+  src={Board}
+  alt="The circuit built on a breadboard with the 555 timer, piezo buzzer, potentiometer, resistor and capacitors"
+  caption="Figure 5: The circuit on the breadboard."
+/>
+
+## Demo
+
+<Video
+  src={Demo}
+  caption="Turning the potentiometer to change the pitch."
+/>
+
+## References
+
+- [How We Make Sound](https://www.voicescienceworks.org/how-we-make-sound.html) — voicescienceworks.org
+- [Active Buzzer vs Passive Buzzer](https://deepbluembedded.com/active-buzzer-vs-passive-buzzer/) — deepbluembedded.com
+- [Potentiometer](https://en.wikipedia.org/wiki/Potentiometer) — Wikipedia
+- [Ohmify](https://ohmify.com/) — practical electronics courses
