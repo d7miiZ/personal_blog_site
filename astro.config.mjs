@@ -4,8 +4,7 @@ import mdx from '@astrojs/mdx';
 import react from '@astrojs/react';
 
 export default defineConfig({
-  site: 'https://d7miiz.github.io',
-  base: '/personal_blog_site',
+  site: 'https://blog.curiousash.me',
   integrations: [
     mdx(),
     react(),

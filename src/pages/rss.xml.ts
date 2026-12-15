@@ -29,7 +29,7 @@ export async function GET(context: APIContext) {
   return rss({
     title: "Ash",
     description: "Personal blog — writing and projects.",
-    site: context.site ?? "https://d7miiz.github.io",
+    site: context.site ?? "https://blog.curiousash.me",
     items,
   });
 }
