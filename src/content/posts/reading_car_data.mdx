@@ -1,0 +1,408 @@
+---
+title: "What is my car saying? Reading the CAN bus"
+description: "I plugged a cheap USB adapter into my Toyota's OBD-II port, recorded what its computers say to each other, and decoded some of it."
+date: 2026-12-22
+tags: ["cars", "can-bus", "electronics"]
+cover: "/images/covers/reading-car-data.png"
+coverAlt: "Line chart of engine speed: zero until the engine starts, then three peaks as the accelerator is pressed, the highest at 2,794 rpm"
+---
+import Figure from '../../components/Figure.astro';
+import Video from '../../components/Video.astro';
+import Callout from '../../components/Callout.astro';
+import CanChart from '../../components/CanChart.astro';
+import CanBus from '../../assets/images/posts/can-bus.png';
+import ObdPlug from '../../assets/images/posts/odb-ii-plug.jpg';
+import SellerPinColors from '../../assets/images/posts/pin-color-mapping.avif';
+import Pinout from '../../assets/images/posts/pinout_explanation.webp';
+import CanableAdapter from '../../assets/images/posts/canable-adapter.avif';
+import AdapterConnection from '../../assets/images/posts/obd-ii-and-adapter-connection.jpg';
+import ObdPortLocation from '../../assets/images/posts/odb-port-location.jpg';
+import CanMessageFormat from '../../assets/images/posts/can-message-format.png';
+import ContinuityDemo from '../../assets/videos/continuity-test-demo.mp4';
+import ConnectingToCar from '../../assets/videos/connecting-to-car.mp4';
+import CaptureDemo from '../../assets/videos/capture-can-demo.mp4';
+
+## Introduction
+
+I have been recently thinking about how smart cars control parts of the car with a touch on a screen (e.g. changing the lighting of the car to different colors), and *if* I can program it like I usually program a computer.
+
+But to do that, I think the first step is to understand how it works and how the parts communicate commands with each other.
+
+## ECU
+
+Each subsystem in the car is controlled by an **ECU** ([electronic control unit](https://en.wikipedia.org/wiki/Electronic_control_unit)), which we can think of as a small computer.
+
+Modern cars can have up to **150 ECUs**.
+
+## How do ECUs communicate?
+
+Now the question is: how do all of these ECUs communicate with each other, and what is the format of that communication?
+
+The communication protocol is something called **CAN bus**.
+
+### CAN bus
+
+**CAN bus** (Controller Area Network) is a vehicle bus standard, and it is a message-based protocol.
+
+It works by broadcasting messages to all ECUs, and each ECU (also called a CAN node) can filter whatever it wants.
+
+I don't have many details, but it's a very simple bus with only two wires:
+
+- **CAN high**
+- **CAN low**
+
+The messages get received by taking the difference between the two wires, or something like this, I didn't care much about the details for now.
+
+<Figure
+  src={CanBus}
+  alt="Three CAN nodes connected to the same two wires, CAN High and CAN Low"
+  caption="Figure 1: CAN nodes sharing the CAN High and CAN Low wires."
+/>
+
+## How to read CAN bus messages?
+
+To read from the car's system we need to plug into it somehow, thankfully there is already a standard port called **OBD-II** (On-Board Diagnostics, second generation), which allows external devices to communicate with a vehicle's computers and retrieve diagnostic information.
+
+With that info we need two things:
+
+1. An **OBD-II plug**.
+2. Something to translate the CAN bus electrical signals (CAN high/low) into something easy to manage.
+
+### OBD-II plug
+
+I bought a [cheap one from AliExpress](https://ar.aliexpress.com/item/1005012441720620.html), and it included a pin ↔ wire-color mapping.
+
+<Figure
+  src={ObdPlug}
+  alt="OBD-II male plug with a cable ending in 16 loose colored wires"
+  caption="Figure 2: The OBD-II plug with open wires."
+/>
+
+<Figure
+  src={SellerPinColors}
+  alt="Seller's diagram mapping each of the 16 OBD-II pins to a wire color"
+  caption="Figure 3: The pin to wire-color mapping that came with the plug (wrong for mine)."
+/>
+
+<Callout variant="caution" title="Don't buy cheap stuff like me">
+Unfortunately the pin ↔ wire-color mapping that came with the plug was wrong, so I needed to do the mapping manually myself.
+</Callout>
+
+#### Mapping pin to wire color
+
+The most important pins to know about are **5, 6, 14 and 16** (check the pic below), by standard they are:
+
+| Pin | What it is |
+| --- | --- |
+| 5 | Ground |
+| 6 | CAN high (CAN-H) |
+| 14 | CAN low (CAN-L) |
+| 16 | Power |
+
+And that's all we need.
+
+<Figure
+  src={Pinout}
+  alt="OBD-II connector pinout: pin 4 chassis ground, pin 5 signal ground, pin 6 CAN High, pin 14 CAN Low, pin 16 battery power"
+  caption="Figure 4: OBD-II pinout."
+/>
+
+So how can I find the mapping myself? With a **multimeter** (finally I got to use it).
+
+A multimeter is a tool for electrical testing, and one of its functions is the **continuity test**.
+
+A continuity test tells you whether two points form a closed connection with near zero resistance, and that helps us determine which pin is connected to which wire color.
+
+Here is an example test to get the idea:
+
+<Video
+  src={ContinuityDemo}
+  caption="Continuity test: the multimeter beeps when the two probes are connected."
+/>
+
+### CANable
+
+[CANable](https://canable.io/) is an open source **USB-to-CAN adapter** that converts the CAN bus electrical signals into digital data and pushes it over USB as ASCII text via serial.
+
+I got mine for cheap, [also from AliExpress](https://ar.aliexpress.com/item/1005008356808911.html).
+
+Here's the adapter:
+
+<Figure
+  src={CanableAdapter}
+  alt="Front and back of the MKS CANable V2.0 board, with a USB-C port on one side and a screw terminal labeled L, H and G on the other"
+  caption="Figure 5: The CANable adapter."
+/>
+
+Note the **L / H / G** terminals for CAN low, CAN high and ground, these are the OBD-II pins we will connect to next.
+
+## Physical connection and logging
+
+Now it's time to connect things together, the test subject will be my Toyota car (I hope it doesn't break).
+
+### Connecting the adapter
+
+First, connecting the CANable adapter to the OBD-II wires:
+
+| CANable terminal | OBD-II pin |
+| --- | --- |
+| L | 14 (CAN low) |
+| H | 6 (CAN high) |
+| G | 5 (ground) |
+
+<Figure
+  src={AdapterConnection}
+  alt="The OBD-II cable's wires screwed into the CANable adapter's terminal, with a USB-C cable plugged into the adapter"
+  caption="Figure 6: OBD-II wires connected to the CANable adapter."
+/>
+
+### Plugging into the car
+
+Then connecting the OBD-II plug to its port in the car:
+
+<Figure
+  src={ObdPortLocation}
+  alt="Car interior with the OBD-II port highlighted under the dashboard on the driver's side"
+  caption="Figure 7: The OBD-II port is usually under the dashboard on the driver's side."
+/>
+
+<Video
+  src={ConnectingToCar}
+  caption="The adapter connected to the laptop and the OBD-II plug in the car's port."
+/>
+
+### Capturing the messages
+
+Now it's the moment of truth.
+
+<Callout variant="tip" title="Car state">
+The car needs to be parked with the ignition on, there is no need to turn the engine on.
+</Callout>
+
+Then we capture the messages with a small Python script that talks to the CANable adapter over USB serial.
+
+<Video
+  src={CaptureDemo}
+  caption="Live CAN bus messages from the car: each row is a message ID with its count, period and data bytes."
+/>
+
+I took several captures, each one with a different action (opening and closing the doors, turning the steering wheel, starting the engine, etc.).
+
+## Decoding CAN bus messages
+
+Before we look at what the adapter captured, we need to understand how CAN messages (also called **frames**) are structured.
+
+A basic CAN message looks like this:
+
+<Figure
+  src={CanMessageFormat}
+  alt="The fields of a CAN message in order: start of frame (1 bit), CAN-ID (29 bits), RTR (1 bit), control (6 bits), data (0 to 64 bits), CRC (16 bits), ACK (2 bits) and end of frame (7 bits)"
+  caption="Figure 8: The structure of a CAN message."
+/>
+
+What we care about are the **CAN-ID** and the **Data**, the rest is for handling messaging, error detection, timing, etc, those two are also exactly what the adapter gives us.
+
+<Callout title="Standard vs extended ID">
+The picture shows the extended format, where the ID is 29 bits, my car uses the standard format, where the ID is only 11 bits, which is why all the IDs below fit in 3 hex digits.
+</Callout>
+
+Here's an example capture from the CANable adapter:
+
+```bash
+head captures/20261221-221909-doors.log
+(1797880750.029756) can0 620#10000000B0600050
+(1797880750.029756) can0 2D5#4198
+(1797880750.029756) can0 0AA#1A6F1A6F1A6F1A6F
+(1797880750.029756) can0 1AA#0000000000B1
+(1797880750.029756) can0 2C1#08FF910000BC001F
+(1797880750.029756) can0 49E#508000007FFC0020
+(1797880750.029756) can0 0EE#005EA55A
+(1797880750.029756) can0 400#0000000000000000
+(1797880750.029756) can0 0B4#00000000000000BC
+(1797880750.029756) can0 1C4#00001C0044017FAD
+```
+
+Each line is a frame, and each frame has 4 parts, let's take the first line as an example:
+
+| Part | Example | What it is |
+| --- | --- | --- |
+| Time | `(1797880750.029756)` | When the frame was received |
+| Label | `can0` | Just a label |
+| ID | `620` | The message ID, in hex |
+| Data | `10000000B0600050` | The data bytes, in hex (8 bytes here) |
+
+OK, so now we have the ID and the data bytes, but how do we know what these IDs and bytes mean?
+
+### DBC files
+
+A **DBC file** (CAN database) is a text file that contains information for decoding raw CAN bus data into human readable values.
+
+Unfortunately many DBC files are proprietary and only known to the car maker, so you can't understand all CAN frames (unless you reverse engineer them somehow), but I found public Toyota DBC files in comma.ai's [opendbc](https://github.com/commaai/opendbc) that can explain some of the values we got (not all :\<), **15 of the 53** IDs my car sends to be exact.
+
+Let's see a small DBC file example and understand how to read it:
+
+```text
+BO_ 452 ENGINE_RPM: 8 XXX
+ SG_ RPM : 7|16@0- (0.78125,0) [0|0] "rpm" Vector__XXX
+```
+
+A DBC file is made of **messages** and **signals**:
+
+- A **message** starts with `BO_`, and it is one CAN ID.
+- A **signal** starts with `SG_`, and it is one value that lives inside the data bytes of that message.
+
+The message line `BO_ 452 ENGINE_RPM: 8 XXX` reads like this:
+
+- `452` is the message ID, in decimal and not in hex (452 is `1C4` in hex).
+- `ENGINE_RPM` is the message name.
+- `8` is the data length in bytes.
+- `XXX` is the ECU that sends it (unknown here).
+
+And the signal line `SG_ RPM : 7|16@0- (0.78125,0) [0|0] "rpm" Vector__XXX` reads like this:
+
+- `RPM` is the signal name.
+- `7` is the bit where the signal starts in the data (counting from 0).
+- `16` is the signal length in bits.
+- `@0` is the byte order: `@0` is big endian and `@1` is little endian.
+- `-` means the value is signed (`+` means unsigned).
+- `(0.78125,0)` are the scale and the offset, used to turn the raw number into the real value.
+- `[0|0]` and `"rpm"` are the min/max and the unit, these are optional info.
+- `Vector__XXX` is the ECU that receives it (unknown here).
+
+#### Decoding example: engine RPM
+
+Now let's use that to decode a real frame, this one is from my engine capture, a few seconds after starting the engine:
+
+```text
+1C4#045F1C0844007F17
+```
+
+It takes 3 steps.
+
+**1. Match the ID**
+
+The frame ID is `1C4` in hex, which is `452` in decimal, so this is an `ENGINE_RPM` message.
+
+**2. Extract the signal bits**
+
+The `RPM` signal starts at bit 7 and is 16 bits long, which is exactly the first two bytes of the data:
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Hex | **`04`** | **`5F`** | `1C` | `08` | `44` | `00` | `7F` | `17` |
+
+It is big endian so we read the two bytes as they are: `045F` in hex, which is `1119` in decimal.
+
+**3. Scale it**
+
+`1119` is still the raw value, to get the real value we use the scale and offset:
+
+```text
+physical_value = offset + scale * raw_value_decimal
+               = 0 + 0.78125 * 1119
+               = 874.2 rpm
+```
+
+So the engine was running at about 874 rpm, which makes sense for an engine that is just idling.
+
+#### Decoding example: which door is open?
+
+Some signals are much simpler, just one bit that is on or off, the doors are like that:
+
+```text
+BO_ 1568 BODY_CONTROL_STATE: 8 XXX
+ SG_ DOOR_OPEN_RL : 42|1@0+ (1,0) [0|1] "" Vector__XXX
+ SG_ DOOR_OPEN_RR : 43|1@0+ (1,0) [0|1] "" Vector__XXX
+ SG_ DOOR_OPEN_FR : 44|1@0+ (1,0) [0|1] "" Vector__XXX
+ SG_ DOOR_OPEN_FL : 45|1@0+ (1,0) [0|1] "" Vector__XXX
+```
+
+`1568` in decimal is `620` in hex, which is the first frame in the doors capture we saw above:
+
+```text
+620#10000000B0600050
+```
+
+Each door is 1 bit, at bits 42 to 45, bits are counted 8 per byte, so bits 40 to 47 are all in byte 5, which is `60` here, and `60` in binary is `0110 0000`:
+
+| Bit | 47 | 46 | 45 | 44 | 43 | 42 | 41 | 40 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Value | 0 | 1 | **1** | 0 | 0 | 0 | 0 | 0 |
+| Door | | | FL | FR | RR | RL | | |
+
+Bit 45 is 1 and the other three are 0, so **the front left door is open** and the rest are closed.
+
+And this is how byte 5 changed in the same capture while opening the other doors:
+
+| Byte 5 | Binary | Doors open |
+| --- | --- | --- |
+| `40` | `0100 0000` | None |
+| `60` | `0110 0000` | Front left |
+| `64` | `0110 0100` | Front left and rear left |
+| `68` | `0110 1000` | Front left and rear right |
+| `70` | `0111 0000` | Front left and front right |
+
+#### Letting the computer do it
+
+Decoding by hand is good for understanding, but nobody wants to do it for thousands of frames, [cantools](https://github.com/cantools/cantools) is a Python library that reads the DBC file and does the decoding for us:
+
+```bash
+head -1 captures/20261221-221909-doors.log | python -m cantools decode fortuner.dbc
+(1797880750.029756) can0 620#10000000B0600050 ::
+BODY_CONTROL_STATE(
+    KEY_ON: 1,
+    KEY_ACC: 1,
+    KEY_INSERT: 1,
+    DOOR_OPEN_FL: 1,
+    DOOR_OPEN_FR: 0,
+    DOOR_OPEN_RR: 0,
+    DOOR_OPEN_RL: 0,
+    SEATBELT_DRIVER_UNLATCHED: 1,
+    PARKING_BRAKE: 1
+)
+```
+
+Same answer as doing it by hand, plus the other signals in that message: the key is on, the driver's seatbelt is unlatched and the parking brake is on.
+
+With the same DBC file I could also decode the turn signals, the low and high beam, the gas pedal, etc.
+
+## Seeing the data
+
+Decoded text is still thousands of lines, so here are the same captures as charts.
+
+### Starting the engine
+
+In this capture I started the engine, waited a few seconds and then pressed the accelerator three times. Press Play to replay it.
+
+<CanChart
+  chart="engine"
+  caption="Figure 9: Engine speed and accelerator pedal position, decoded from the engine capture."
+/>
+
+### Doors, lights and brake
+
+These signals are just one bit each, so instead of a line they are drawn as bars that show when the bit was on.
+
+<CanChart
+  chart="switches"
+  caption="Figure 10: When each door, light and the brake pedal was reported as on, from three separate captures."
+/>
+
+### Which messages react to what?
+
+The DBC file only explains 15 of the 53 IDs, but we can still see which of the other messages react to an action: compare each capture with the idle one and count the bits that changed.
+
+<CanChart
+  chart="matrix"
+  caption="Figure 11: Number of bits that changed in each message during each action, compared with the idle capture."
+/>
+
+## References
+
+- [CAN bus intro](https://www.youtube.com/watch?v=oYps7vT708E) — YouTube
+- [DBC file intro](https://www.youtube.com/watch?v=jvYkFr96Nss) — YouTube
+- [Electronic control unit](https://en.wikipedia.org/wiki/Electronic_control_unit) — Wikipedia
+- [CANable](https://canable.io/) — canable.io
+- [CAN DBC file explained](https://www.csselectronics.com/pages/can-dbc-file-database-intro) — CSS Electronics
+- [opendbc](https://github.com/commaai/opendbc) — comma.ai
+- [cantools](https://github.com/cantools/cantools) — GitHub

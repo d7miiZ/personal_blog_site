@@ -17,6 +17,7 @@
     "@astrojs/rss": "^4.0.17",
     "@astrojs/sitemap": "^2.0.2",
     "astro": "^4.16.19",
+    "plotly.js-cartesian-dist-min": "^4.3.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   }

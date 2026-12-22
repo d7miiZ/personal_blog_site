@@ -38,7 +38,7 @@ const backHref = collection === 'posts'  ? link('/writing') : link('/projects');
 const backLabel = collection === 'posts' ? 'Writing' : 'Projects';
 ---
 
-<Base title={title} description={description}>
+<Base title={title} description={description} ogImage={cover}>
   <article class="prose-container">
     <nav class="breadcrumb" aria-label="Breadcrumb">
       <a href={backHref}>← {backLabel}</a>

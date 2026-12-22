@@ -1,0 +1,928 @@
+---
+/**
+ * Interactive charts of the CAN bus captures, drawn with Plotly.
+ *
+ *   <CanChart chart="engine" caption="Figure 9: ..." />
+ *
+ * The data is src/data/can-captures.json, written by export_viz.py in the
+ * can-project folder. Plotly is only downloaded when a chart scrolls into view.
+ * Every chart also has a plain HTML table of the same data, built here.
+ */
+import data from '../data/can-captures.json';
+
+interface Props {
+  chart: 'engine' | 'switches' | 'matrix';
+  caption?: string;
+}
+
+const { chart, caption } = Astro.props;
+
+const capitalise = (word: string) => word[0].toUpperCase() + word.slice(1);
+const seconds = (value: number) => `${value.toFixed(1)} s`;
+
+let title = '';
+let subtitle = '';
+let label = '';
+let height = 0;
+let columns: string[] = [];
+let rows: (string | number)[][] = [];
+let replayStart = 0; // where the replay begins: just before the starter motor
+const DIAL = 'M 18.43 78 A 48 48 0 1 1 101.57 78'; // a 240 degree arc
+
+if (chart === 'engine') {
+  const { rpm, pedal, step, seconds: length, starter } = data.engine;
+  const peak = Math.max(...rpm);
+  title = 'Starting the engine, then pressing the accelerator three times';
+  subtitle = `Two signals decoded from the ${length.toFixed(0)} second engine capture.`;
+  label = `Line chart of engine speed and accelerator pedal position over ${length.toFixed(0)} seconds. The engine starts at about ${starter[0][1].toFixed(0)} seconds and peaks at ${peak} rpm.`;
+  height = 430;
+  replayStart = Math.round(Math.max(Math.floor(starter[0][0]) - 2, 0) / step);
+  columns = ['Time', 'Engine speed (rpm)', 'Accelerator pedal (%)'];
+  const perSecond = Math.round(1 / step);
+  for (let i = 0; i < rpm.length; i += perSecond) {
+    rows.push([seconds(i * step), rpm[i], pedal[i].toFixed(1)]);
+  }
+} else if (chart === 'switches') {
+  title = 'Doors, lights and brake pedal, as the car reported them';
+  subtitle = 'Three separate captures. A bar marks when the decoded signal was on, the grey track is how long each recording ran.';
+  label = 'Timeline of when each door, light and the brake pedal was reported as on.';
+  const lanes = data.switches.reduce((sum, group) => sum + group.lanes.length, 0);
+  height = lanes * 26 + data.switches.length * 40 + 50;
+  columns = ['Capture', 'Signal', 'On from', 'On until'];
+  for (const group of data.switches) {
+    for (const lane of group.lanes) {
+      for (const [from, until] of lane.on) {
+        rows.push([capitalise(group.capture), `${lane.label} (${lane.signal})`, seconds(from), seconds(until)]);
+      }
+    }
+  }
+} else {
+  const { actions, ids, rows: messages } = data.matrix;
+  title = 'Which messages react to which action';
+  subtitle = `Bits in each message that changed during an action but stayed the same while the car sat idle. The other ${ids - messages.length} of the ${ids} IDs did not react to anything.`;
+  label = `Grid of ${messages.length} message IDs against ${actions.length} actions, showing how many bits of each message changed.`;
+  height = messages.length * 20 + 44;
+  columns = ['ID', 'Name', ...actions.map(capitalise)];
+  rows = messages.map((message) => [message.id, message.name || 'unknown', ...message.bits]);
+}
+---
+
+<figure class="can-chart">
+  <div class="can-chart__card">
+    <p class="can-chart__title">{title}</p>
+    <p class="can-chart__subtitle">{subtitle}</p>
+
+    {chart === 'matrix' && (
+      <ul class="can-chart__legend" aria-label="Bits changed">
+        <li><span class="swatch swatch--0"></span>none</li>
+        <li><span class="swatch swatch--1"></span>1–2 bits</li>
+        <li><span class="swatch swatch--2"></span>3–8</li>
+        <li><span class="swatch swatch--3"></span>9–24</li>
+        <li><span class="swatch swatch--4"></span>25 or more</li>
+      </ul>
+    )}
+
+    {chart === 'engine' && (
+      <div class="replay" data-replay>
+        <svg class="replay__dial" viewBox="0 0 120 92" aria-hidden="true">
+          <path class="replay__track" d={DIAL} pathLength="100" />
+          <path class="replay__arc" d={DIAL} pathLength="100" data-replay-arc />
+          <text class="replay__number" x="60" y="60" data-replay-rpm>0</text>
+          <text class="replay__unit" x="60" y="74">rpm</text>
+          <text class="replay__end" x="18.43" y="91">0</text>
+          <text class="replay__end" x="101.57" y="91">4,000</text>
+        </svg>
+        <div class="replay__side">
+          <div class="replay__pedal">
+            <span>Accelerator pedal</span>
+            <span class="replay__value" data-replay-pedal>0%</span>
+          </div>
+          <div class="replay__meter"><div data-replay-meter></div></div>
+          <div class="replay__controls">
+            <button type="button" data-replay-button>Play</button>
+            <input
+              type="range"
+              min="0"
+              max={data.engine.rpm.length - 1}
+              step="1"
+              value={replayStart}
+              style={`--replay-progress: ${(replayStart / (data.engine.rpm.length - 1)) * 100}%`}
+              aria-label="Position in the capture"
+              data-replay-slider
+            />
+            <span class="replay__time" data-replay-time>{seconds(replayStart * data.engine.step)}</span>
+          </div>
+        </div>
+      </div>
+    )}
+
+    <div
+      class="can-chart__plot"
+      data-can-chart={chart}
+      style={`height: ${height}px`}
+      role="img"
+      aria-label={label}
+    >
+    </div>
+    <noscript><p class="can-chart__hint">The chart needs JavaScript. The table below has the same data.</p></noscript>
+
+    {chart === 'engine' && (
+      <p class="can-chart__hint can-chart__hint--pointer">Drag across the chart to zoom in, double-click to reset.</p>
+    )}
+
+    <details class="can-chart__table">
+      <summary>Show as a table</summary>
+      <div class="can-chart__scroll">
+        <table>
+          <thead>
+            <tr>{columns.map((column) => <th scope="col">{column}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr>{row.map((cell) => <td>{cell}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  /* Chart colours. Series and ramp steps were checked for colour-blind
+     separation and contrast against these two page backgrounds. */
+  .can-chart {
+    --viz-surface: #fafaf9;
+    --viz-text: #1c1917;
+    --viz-muted: #78716c;
+    --viz-grid: #e7e5e4;
+    --viz-axis: #d6d3d1;
+    --viz-track: #e7e5e4;
+    --viz-series-1: #0d9488;
+    --viz-series-2: #f47230;
+    --viz-ramp-1: #14b8a6;
+    --viz-ramp-2: #0f766e;
+    --viz-ramp-3: #134e4a;
+    --viz-ramp-4: #042f2e;
+  }
+
+  :global([data-theme='dark']) .can-chart {
+    --viz-surface: #0f0e0e;
+    --viz-text: #fafaf9;
+    --viz-muted: #a8a29e;
+    --viz-grid: #292524;
+    --viz-axis: #44403c;
+    --viz-track: #292524;
+    --viz-series-1: #0d9488;
+    --viz-series-2: #e76624;
+    --viz-ramp-1: #115e59;
+    --viz-ramp-2: #0d9488;
+    --viz-ramp-3: #2dd4bf;
+    --viz-ramp-4: #99f6e4;
+  }
+
+  .can-chart__card {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background-color: var(--viz-surface);
+    padding: var(--space-4) var(--space-4) var(--space-3);
+  }
+
+  .can-chart__title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--viz-text);
+  }
+
+  .can-chart__subtitle {
+    margin: var(--space-1) 0 var(--space-3);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--viz-muted);
+  }
+
+  .can-chart__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: 0 0 var(--space-2);
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-xs);
+    color: var(--viz-muted);
+  }
+
+  .can-chart__legend li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+  }
+
+  .swatch--0 { background-color: var(--viz-track); }
+  .swatch--1 { background-color: var(--viz-ramp-1); }
+  .swatch--2 { background-color: var(--viz-ramp-2); }
+  .swatch--3 { background-color: var(--viz-ramp-3); }
+  .swatch--4 { background-color: var(--viz-ramp-4); }
+
+  .can-chart__plot {
+    width: 100%;
+  }
+
+  /* Replay: a rev counter, a pedal meter and the play controls */
+  .replay {
+    display: flex;
+    align-items: center;
+    gap: var(--space-6);
+    margin-bottom: var(--space-4);
+  }
+
+  .replay__dial {
+    flex: none;
+    width: 168px;
+  }
+
+  .replay__track,
+  .replay__arc {
+    fill: none;
+    stroke-width: 7;
+    stroke-linecap: round;
+  }
+
+  .replay__track { stroke: var(--viz-track); }
+  .replay__arc { stroke: var(--viz-series-1); stroke-dasharray: 0 100; visibility: hidden; }
+
+  .replay__dial text {
+    text-anchor: middle;
+    font-family: var(--font-sans);
+  }
+
+  .replay__number { fill: var(--viz-text); font-size: 21px; font-weight: 600; }
+  .replay__unit { fill: var(--viz-muted); font-size: 9px; }
+  .replay__end { fill: var(--viz-muted); font-size: 7.5px; }
+
+  .replay__side {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-sm);
+    color: var(--viz-muted);
+  }
+
+  .replay__pedal {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  .replay__value {
+    color: var(--viz-text);
+    font-weight: 600;
+  }
+
+  .replay__meter {
+    height: 8px;
+    margin-top: var(--space-1);
+    border-radius: var(--radius-full);
+    background-color: color-mix(in srgb, var(--viz-series-2) 22%, var(--viz-surface));
+    overflow: hidden;
+  }
+
+  .replay__meter div {
+    width: 0;
+    height: 100%;
+    border-radius: var(--radius-full);
+    background-color: var(--viz-series-2);
+  }
+
+  .replay__controls {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+  }
+
+  .replay__controls button {
+    flex: none;
+    min-width: 4.75rem;
+    padding: 6px 14px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface);
+    color: var(--viz-text);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color var(--transition);
+  }
+
+  .replay__controls button:hover {
+    border-color: var(--viz-muted);
+  }
+
+  /* The slider is drawn by hand so that it matches the chart in both themes. */
+  .replay__controls input {
+    flex: 1;
+    min-width: 0;
+    height: 20px;
+    margin: 0;
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .replay__controls input::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: var(--radius-full);
+    background: linear-gradient(
+      to right,
+      var(--viz-series-1) var(--replay-progress),
+      var(--viz-track) var(--replay-progress)
+    );
+  }
+
+  .replay__controls input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -6px;
+    border: 2px solid var(--viz-surface);
+    border-radius: 50%;
+    background-color: var(--viz-series-1);
+  }
+
+  .replay__controls input::-moz-range-track {
+    height: 6px;
+    border-radius: var(--radius-full);
+    background-color: var(--viz-track);
+  }
+
+  .replay__controls input::-moz-range-progress {
+    height: 6px;
+    border-radius: var(--radius-full);
+    background-color: var(--viz-series-1);
+  }
+
+  .replay__controls input::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--viz-surface);
+    border-radius: 50%;
+    background-color: var(--viz-series-1);
+  }
+
+  .replay__controls input:focus-visible {
+    outline: 2px solid var(--viz-series-1);
+    outline-offset: 4px;
+    border-radius: var(--radius-sm);
+  }
+
+  .replay__time {
+    flex: none;
+    min-width: 3.25rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 560px) {
+    .replay {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-3);
+    }
+
+    .replay__dial {
+      align-self: center;
+    }
+  }
+
+  /* The post's image rules also match Plotly's SVG layers. */
+  .can-chart__plot :global(svg) {
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .can-chart__hint {
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-xs);
+    color: var(--viz-muted);
+  }
+
+  .can-chart__hint--pointer {
+    display: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .can-chart__hint--pointer {
+      display: block;
+    }
+  }
+
+  .can-chart__table {
+    margin-top: var(--space-3);
+    border-top: 1px solid var(--color-border);
+    padding-top: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .can-chart__table summary {
+    cursor: pointer;
+    color: var(--viz-muted);
+    font-size: var(--text-xs);
+  }
+
+  .can-chart__table summary:hover {
+    color: var(--viz-text);
+  }
+
+  .can-chart__scroll {
+    max-height: 320px;
+    overflow: auto;
+    margin-top: var(--space-2);
+  }
+
+  .can-chart__scroll table {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+
+<script>
+  import data from '../data/can-captures.json';
+
+  type Colours = ReturnType<typeof readColours>;
+  type Chart = { traces: object[]; layout: object };
+
+  const FONT = 'Inter, system-ui, -apple-system, sans-serif';
+  const MONO = "'Fira Code', ui-monospace, monospace";
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+
+  function readColours(element: HTMLElement) {
+    const style = getComputedStyle(element);
+    const read = (name: string) => style.getPropertyValue(`--viz-${name}`).trim();
+    return {
+      surface: read('surface'),
+      text: read('text'),
+      muted: read('muted'),
+      grid: read('grid'),
+      axis: read('axis'),
+      track: read('track'),
+      first: read('series-1'),
+      second: read('series-2'),
+      ramp: [read('ramp-1'), read('ramp-2'), read('ramp-3'), read('ramp-4')],
+    };
+  }
+
+  /** '#rrggbb' with an opacity, as an rgba() string. */
+  function wash(hex: string, opacity: number) {
+    const value = parseInt(hex.slice(1), 16);
+    return `rgba(${value >> 16}, ${(value >> 8) & 255}, ${value & 255}, ${opacity})`;
+  }
+
+  const capitalise = (word: string) => word[0].toUpperCase() + word.slice(1);
+
+  // Where the replay is, as an index into the engine data. The playhead is
+  // only drawn once the reader has pressed Play or moved the slider.
+  const replay = { index: 0, shown: false };
+  const PLAYHEAD = data.engine.starter.length * 2; // its place in layout.shapes
+
+  /** The playhead shapes: a line and a dot for each of the two panels. */
+  function playhead(c: Colours) {
+    const { rpm, pedal, step } = data.engine;
+    const time = replay.index * step;
+    const dot = (axis: string, value: number, colour: string) => ({
+      type: 'circle',
+      xref: 'x',
+      yref: axis,
+      xsizemode: 'pixel',
+      ysizemode: 'pixel',
+      xanchor: time,
+      yanchor: value,
+      x0: -5,
+      x1: 5,
+      y0: -5,
+      y1: 5,
+      fillcolor: colour,
+      line: { color: c.surface, width: 2 },
+      visible: replay.shown,
+    });
+    const line = (panel: string) => ({
+      type: 'line',
+      xref: 'x',
+      yref: panel,
+      x0: time,
+      x1: time,
+      y0: 0,
+      y1: 1,
+      line: { color: c.muted, width: 1.5 },
+      visible: replay.shown,
+    });
+    return [line('y domain'), line('y2 domain'), dot('y', rpm[replay.index], c.first), dot('y2', pedal[replay.index], c.second)];
+  }
+
+  function baseLayout(c: Colours, height: number) {
+    return {
+      height,
+      paper_bgcolor: c.surface,
+      plot_bgcolor: c.surface,
+      font: { family: FONT, size: 12, color: c.muted },
+      showlegend: false,
+      dragmode: false,
+      uirevision: 'keep', // a redraw for a new theme keeps the reader's zoom
+      hoverlabel: {
+        align: 'left',
+        bgcolor: c.surface,
+        bordercolor: c.axis,
+        font: { family: FONT, size: 12, color: c.text },
+      },
+    };
+  }
+
+  function timeAxis(c: Colours, length: number, title: string, narrow: boolean) {
+    return {
+      range: [0, length],
+      dtick: narrow ? 10 : 5,
+      tickangle: 0,
+      ticksuffix: ' s',
+      ticks: 'outside',
+      ticklen: 4,
+      tickcolor: c.axis,
+      showline: true,
+      linecolor: c.axis,
+      zeroline: false,
+      gridcolor: c.grid,
+      title: { text: title, font: { size: 12, color: c.muted }, standoff: 10 },
+    };
+  }
+
+  function engine(c: Colours, height: number, narrow: boolean): Chart {
+    const { rpm, pedal, step, seconds, starter } = data.engine;
+    const time = rpm.map((_, i) => Number((i * step).toFixed(3)));
+    const peak = rpm.indexOf(Math.max(...rpm));
+    const line = (colour: string) => ({
+      type: 'scatter',
+      mode: 'lines',
+      x: time,
+      line: { color: colour, width: 2 },
+      fill: 'tozeroy',
+      fillcolor: wash(colour, 0.1),
+    });
+    const note = { showarrow: false, font: { size: 12, color: c.muted } };
+    const panelTitle = { ...note, xref: 'paper', yref: 'paper', x: 0, xanchor: 'left', yanchor: 'bottom', yshift: 4 };
+    const valueAxis = { gridcolor: c.grid, zeroline: false, fixedrange: true };
+
+    return {
+      traces: [
+        { ...line(c.first), y: rpm, name: 'Engine speed', yaxis: 'y', hovertemplate: '<b>%{y:,.0f} rpm</b>' },
+        { ...line(c.second), y: pedal, name: 'Accelerator pedal', yaxis: 'y2', hovertemplate: '<b>%{y:.1f}%</b>' },
+        {
+          type: 'scatter',
+          mode: 'markers',
+          x: [time[peak]],
+          y: [rpm[peak]],
+          yaxis: 'y',
+          marker: { size: 11, color: c.first, line: { color: c.surface, width: 2 } },
+          hoverinfo: 'skip',
+        },
+      ],
+      layout: {
+        ...baseLayout(c, height),
+        margin: { l: 46, r: 14, t: 26, b: 48 },
+        dragmode: touch ? false : 'zoom',
+        hovermode: 'x unified',
+        hoversubplots: 'axis',
+        xaxis: {
+          ...timeAxis(c, seconds, 'Seconds since the capture started', narrow),
+          anchor: 'y2',
+          showgrid: false,
+          hoverformat: '.2f',
+          showspikes: true,
+          spikemode: 'across',
+          spikesnap: 'cursor',
+          spikethickness: 1,
+          spikedash: 'solid',
+          spikecolor: c.muted,
+        },
+        yaxis: { ...valueAxis, domain: [0.4, 1], range: [0, 3300], tickvals: [0, 1000, 2000, 3000], tickformat: ',d' },
+        yaxis2: { ...valueAxis, domain: [0, 0.25], range: [0, 100], tickvals: [0, 50, 100], ticksuffix: '%' },
+        shapes: [
+          ...starter.flatMap(([from, until]) =>
+            ['y domain', 'y2 domain'].map((panel) => ({
+              type: 'rect',
+              xref: 'x',
+              yref: panel,
+              x0: from,
+              x1: until,
+              y0: 0,
+              y1: 1,
+              fillcolor: wash(c.muted, 0.18),
+              line: { width: 0 },
+              layer: 'below',
+            })),
+          ),
+          ...playhead(c),
+        ],
+        annotations: [
+          { ...panelTitle, y: 1, text: `<b>Engine speed</b> (rpm)`, font: { size: 12, color: c.text } },
+          { ...panelTitle, y: 0.25, text: `<b>Accelerator pedal</b> (% pressed)`, font: { size: 12, color: c.text } },
+          { ...note, xref: 'x', yref: 'y', x: starter[0][1] + 0.5, y: 2900, xanchor: 'left', text: narrow ? 'Starter' : 'Starter motor running' },
+          {
+            ...note,
+            xref: 'x',
+            yref: 'y',
+            x: time[peak],
+            y: rpm[peak],
+            yanchor: 'bottom',
+            yshift: 8,
+            text: `<b>${rpm[peak].toLocaleString('en')} rpm</b>`,
+            font: { size: 12, color: c.text },
+          },
+        ],
+      },
+    };
+  }
+
+  function switches(c: Colours, height: number, narrow: boolean): Chart {
+    const groups = data.switches;
+    const margin = { l: 8, r: 14, t: 26, b: 48 };
+    const header = 40; // pixels kept above each group for its name
+    const plot = height - margin.t - margin.b;
+    const lanePixels = (plot - (groups.length - 1) * header) / groups.reduce((sum, g) => sum + g.lanes.length, 0);
+    const longest = Math.max(...groups.map((g) => g.seconds));
+
+    const traces: object[] = [];
+    const layout: Record<string, unknown> = {
+      ...baseLayout(c, height),
+      margin,
+      hovermode: 'closest',
+      bargap: 0,
+      shapes: [],
+      annotations: [],
+    };
+
+    let top = plot;
+    groups.forEach((group, index) => {
+      const axis = index === 0 ? 'y' : `y${index + 1}`;
+      const bottom = top - group.lanes.length * lanePixels;
+      const labels = group.lanes.map((lane) => lane.label);
+
+      layout[index === 0 ? 'yaxis' : `yaxis${index + 1}`] = {
+        domain: [Math.max(bottom, 0) / plot, top / plot],
+        type: 'category',
+        categoryorder: 'array',
+        categoryarray: labels,
+        range: [labels.length - 0.5, -0.5],
+        fixedrange: true,
+        automargin: true,
+        showgrid: false,
+        zeroline: false,
+        tickfont: { size: 12, color: c.text },
+        ticklabelstandoff: 6,
+      };
+
+      group.lanes.forEach((lane, row) => {
+        (layout.shapes as object[]).push({
+          type: 'rect',
+          xref: 'x',
+          yref: axis,
+          x0: 0,
+          x1: group.seconds,
+          y0: row - 0.25,
+          y1: row + 0.25,
+          fillcolor: c.track,
+          line: { width: 0 },
+          layer: 'below',
+        });
+      });
+
+      const spans = group.lanes.flatMap((lane) => lane.on.map(([from, until]) => ({ lane, from, until })));
+      traces.push({
+        type: 'bar',
+        orientation: 'h',
+        xaxis: 'x',
+        yaxis: axis,
+        y: spans.map((span) => span.lane.label),
+        base: spans.map((span) => span.from),
+        x: spans.map((span) => span.until - span.from),
+        width: 0.5,
+        marker: { color: c.first, cornerradius: 4, line: { width: 0 } },
+        customdata: spans.map((span) => [span.until, span.until - span.from, span.lane.signal]),
+        hovertemplate:
+          '<b>On from %{base:.1f} s to %{customdata[0]:.1f} s</b> (%{customdata[1]:.1f} s)' +
+          '<br>%{y}<br>%{customdata[2]}<extra></extra>',
+      });
+
+      (layout.annotations as object[]).push({
+        xref: 'paper',
+        yref: 'paper',
+        x: 0,
+        y: top / plot,
+        xanchor: 'left',
+        yanchor: 'bottom',
+        yshift: 2,
+        showarrow: false,
+        text: `<b>${capitalise(group.capture)} capture</b> (${group.seconds.toFixed(0)} s long)`,
+        font: { size: 12, color: c.text },
+      });
+
+      top = bottom - header;
+    });
+
+    layout.xaxis = {
+      ...timeAxis(c, longest, 'Seconds since each capture started', narrow),
+      anchor: groups.length === 1 ? 'y' : `y${groups.length}`,
+      fixedrange: true,
+    };
+    return { traces, layout };
+  }
+
+  function matrix(c: Colours, height: number, narrow: boolean): Chart {
+    const { actions, rows } = data.matrix;
+    const step = (bits: number) => (bits === 0 ? 0 : bits <= 2 ? 1 : bits <= 8 ? 2 : bits <= 24 ? 3 : 4);
+    const colours = [c.track, ...c.ramp];
+    const scale = colours.flatMap((colour, i) => [
+      [i / colours.length, colour],
+      [(i + 1) / colours.length, colour],
+    ]);
+
+    return {
+      traces: [
+        {
+          type: 'heatmap',
+          x: actions.map(capitalise),
+          y: rows.map((row) => (narrow || !row.name ? `<b>${row.id}</b>` : `${row.name}  <b>${row.id}</b>`)),
+          z: rows.map((row) => row.bits.map(step)),
+          zmin: -0.5,
+          zmax: 4.5,
+          colorscale: scale,
+          showscale: false,
+          xgap: 2,
+          ygap: 2,
+          hoverongaps: false,
+          text: rows.map((row) =>
+            row.bits.map((bits, i) => {
+              const change = bits === 0 ? 'No change' : `${bits} ${bits === 1 ? 'bit' : 'bits'} changed`;
+              return `<b>${change}</b><br>${row.id} ${row.name || '(not in the DBC file)'}<br>${capitalise(actions[i])} capture`;
+            }),
+          ),
+          hovertemplate: '%{text}<extra></extra>',
+        },
+      ],
+      layout: {
+        ...baseLayout(c, height),
+        margin: { l: 8, r: 8, t: narrow ? 56 : 30, b: 8 },
+        hovermode: 'closest',
+        xaxis: {
+          side: 'top',
+          fixedrange: true,
+          showgrid: false,
+          zeroline: false,
+          ticks: '',
+          tickfont: { size: 12, color: c.text },
+          tickangle: narrow ? -40 : 0,
+        },
+        yaxis: {
+          autorange: 'reversed',
+          fixedrange: true,
+          automargin: true,
+          showgrid: false,
+          zeroline: false,
+          ticks: '',
+          tickfont: { family: MONO, size: 11, color: c.muted },
+          ticklabelstandoff: 6,
+        },
+      },
+    };
+  }
+
+  const builders = { engine, switches, matrix };
+  const isNarrow = (element: HTMLElement) => element.clientWidth < 520;
+  const drawn = new Set<HTMLElement>();
+  let library: Promise<any> | undefined;
+  let plotly: any; // the library itself, once it has loaded
+
+  async function draw(element: HTMLElement) {
+    // @ts-ignore: the Plotly bundle ships without type definitions
+    library ??= import('plotly.js-cartesian-dist-min').then((module) => module.default ?? module);
+    const Plotly = (plotly = await library);
+    const kind = element.dataset.canChart as keyof typeof builders;
+    const narrow = isNarrow(element);
+    element.dataset.narrow = String(narrow);
+    const { traces, layout } = builders[kind](readColours(element), element.clientHeight, narrow);
+    await Plotly.react(element, traces, layout, { displayModeBar: false, responsive: true, doubleClick: 'reset' });
+    drawn.add(element);
+  }
+
+  const whenVisible = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        whenVisible.unobserve(entry.target);
+        draw(entry.target as HTMLElement);
+      }
+    },
+    { rootMargin: '400px' },
+  );
+  document.querySelectorAll<HTMLElement>('[data-can-chart]').forEach((element) => whenVisible.observe(element));
+
+  function setUpReplay(root: HTMLElement) {
+    const { rpm, pedal, step } = data.engine;
+    const plot = root.parentElement!.querySelector<HTMLElement>('[data-can-chart]')!;
+    const part = <T extends Element>(name: string) => root.querySelector<T>(`[data-replay-${name}]`)!;
+    const arc = part<SVGPathElement>('arc');
+    const rpmText = part<SVGTextElement>('rpm');
+    const pedalText = part<HTMLElement>('pedal');
+    const meter = part<HTMLElement>('meter');
+    const button = part<HTMLButtonElement>('button');
+    const slider = part<HTMLInputElement>('slider');
+    const timeText = part<HTMLElement>('time');
+    const last = rpm.length - 1;
+    const start = Number(slider.getAttribute('value'));
+    let playing = false;
+    let position = start; // like replay.index, but keeps the fraction between frames
+    let before = 0;
+
+    function show(index: number) {
+      replay.index = index;
+      arc.style.strokeDasharray = `${Math.min(rpm[index] / 4000, 1) * 100} 100`;
+      arc.style.visibility = rpm[index] > 0 ? 'visible' : 'hidden';
+      rpmText.textContent = rpm[index].toLocaleString('en');
+      pedalText.textContent = `${Math.round(pedal[index])}%`;
+      meter.style.width = `${pedal[index]}%`;
+      timeText.textContent = `${(index * step).toFixed(1)} s`;
+      slider.value = String(index);
+      slider.style.setProperty('--replay-progress', `${(index / last) * 100}%`);
+      slider.setAttribute('aria-valuetext', `${(index * step).toFixed(1)} seconds, ${rpm[index]} rpm`);
+      if (!replay.shown || !drawn.has(plot)) return;
+      const update: Record<string, unknown> = {};
+      playhead(readColours(plot)).forEach((shape, i) => {
+        for (const key of ['x0', 'x1', 'xanchor', 'yanchor', 'visible'] as const) {
+          if (key in shape) update[`shapes[${PLAYHEAD + i}].${key}`] = (shape as Record<string, unknown>)[key];
+        }
+      });
+      plotly.relayout(plot, update);
+    }
+
+    function stop() {
+      playing = false;
+      button.textContent = 'Play';
+    }
+
+    function frame(now: number) {
+      if (!playing) return;
+      position += Math.min(now - before, 100) / 1000 / step; // real time; a hidden tab does not jump ahead
+      before = now;
+      if (position >= last) {
+        show(last);
+        stop();
+        return;
+      }
+      if (Math.floor(position) !== replay.index) show(Math.floor(position));
+      requestAnimationFrame(frame);
+    }
+
+    button.addEventListener('click', () => {
+      if (playing) return stop();
+      if (replay.index >= last) position = start;
+      playing = true;
+      replay.shown = true;
+      button.textContent = 'Pause';
+      before = performance.now();
+      show(Math.floor(position));
+      requestAnimationFrame(frame);
+    });
+
+    slider.addEventListener('input', () => {
+      stop();
+      replay.shown = true;
+      position = Number(slider.value);
+      show(position);
+    });
+
+    show(start);
+  }
+  document.querySelectorAll<HTMLElement>('[data-replay]').forEach(setUpReplay);
+
+  // Labels are laid out differently on narrow screens, so redraw when that changes.
+  window.addEventListener('resize', () => {
+    drawn.forEach((element) => {
+      if (element.dataset.narrow !== String(isNarrow(element))) draw(element);
+    });
+  });
+
+  // Colours are baked into the drawing, so redraw when the theme button is used.
+  new MutationObserver(() => drawn.forEach(draw)).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  });
+</script>

@@ -9,6 +9,13 @@ export default defineConfig({
     mdx(),
     react(),
   ],
+  vite: {
+    // The charts load Plotly on demand. Without this the dev server only
+    // discovers it when a chart scrolls into view and the first load fails.
+    optimizeDeps: {
+      include: ['plotly.js-cartesian-dist-min'],
+    },
+  },
   markdown: {
     shikiConfig: {
       theme: 'github-dark',

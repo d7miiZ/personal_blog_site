@@ -42,6 +42,7 @@ const goatcounterUrl = import.meta.env.PUBLIC_GOATCOUNTER_URL?.trim() ?? '';
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:type" content="website" />
     {ogImage && <meta property="og:image" content={`${siteUrl}${ogImage}`} />}
+    {ogImage && <meta name="twitter:card" content="summary_large_image" />}
 
     <!-- Theme init (prevent flash) -->
     <script is:inline>
